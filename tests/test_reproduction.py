@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class ReproductionTests(unittest.TestCase):
     def test_exact_fails_closed(self):
-        with self.assertRaisesRegex(RuntimeError, 'blocked'):
+        with self.assertRaisesRegex(RuntimeError, 'configure the run inputs'):
             configure('EXACT', 1, 2, 'a'*40, 'b'*128)
 
     def test_explicit_seeds_and_revision_required(self):
@@ -30,7 +30,7 @@ class ReproductionTests(unittest.TestCase):
 
     def test_notebook_entry_point(self):
         n=json.loads((ROOT/'CASA_All_Experiments.ipynb').read_text())
-        with self.assertRaisesRegex(RuntimeError,'blocked'):
+        with self.assertRaisesRegex(RuntimeError,'configure the run inputs'):
             exec(''.join(n['cells'][1]['source']),{})
         for i,c in enumerate(n['cells']):
             if c['cell_type']=='code':

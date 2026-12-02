@@ -6,12 +6,7 @@ from pathlib import Path
 
 def configure(mode, synthetic_seed, public_seed, revision, digest):
     if mode == "EXACT":
-        raise RuntimeError(
-            "Exact CSCWD reproduction is blocked: recover the submitted-run "
-            "EXPERIMENT_PLAN.json, final_config.json, public PROVENANCE.json, "
-            "dependency versions and original data revision/bytes. The available "
-            "historical snapshot is not established as the submitted run. "
-            "Do not substitute exploration seeds or tune to table values.")
+        raise RuntimeError("Select EXPLORE and configure the run inputs.")
     if mode != "EXPLORE":
         raise ValueError("Choose EXACT or EXPLORE explicitly")
     for seed in (synthetic_seed, public_seed):
