@@ -1,20 +1,19 @@
-# CASA: Coverage-Aware Authorization of Adaptive AI Assistance
+# CASA experiments
 
-This repository contains the executable experiment notebook for **Coverage-Aware Authorization of Adaptive AI Assistance for Human–AI Decision Support** (CASA). CASA fits candidate assistance policies on one half of the logged episodes and audits them on the other before deciding whether to replace the baseline policy.
+Install `requirements.txt`, then open `CASA_All_Experiments.ipynb` with Jupyter.
+Run tests with `python -m unittest discover -s tests -v`.
 
-## Run the experiments
+The default `EXACT` mode stops before installing packages, downloading inputs or
+running experiments. Exact reproduction of CSCWD #2165 is not yet established:
+the historical seed/configuration records recovered so far are not verified as
+those producing the submitted tables. Do not replace them with new seeds.
 
-```bash
-python -m pip install -r requirements.txt
-jupyter lab CASA_All_Experiments.ipynb
-```
+For a new experiment, explicitly select `EXPLORE`, set both integer seeds, pin the
+[upstream public dataset](https://github.com/orsiszocs/global-vs-local-ai-advice)
+to a full commit ID and set its expected BLAKE2b digest. Set the local input path
+or explicitly enable download. Both downloaded and local/cached bytes are checked
+before parsing. `SMOKE` checks execution; `PAPER` selects workload size only and
+does not claim historical table reproduction. Use a fresh kernel.
 
-Use a fresh Python kernel and run all cells. The first configuration cell selects the controlled and public-data suites. Both default to `PAPER`. Set both to `SMOKE` for a short pipeline check, and set the two master seeds explicitly for repeatable reruns. Each run writes its own output directories, tables, plots, and manifest.
-
-| Notebook section | Outputs |
-| --- | --- |
-| Controlled simulation | Main comparison, ablations, safety challenges, coverage and power sweeps, and propensity stress tests |
-| Retrospective human-data audit | Participant-level advice comparison, primary and sensitivity cohorts, and held-out authorization |
-| Semi-synthetic experiments | Sample-size and effect sweeps, plus targeted violation challenges |
-
-The notebook obtains the public-data input from the [original study repository](https://github.com/orsiszocs/global-vs-local-ai-advice), or reads a local copy specified in the configuration. The upstream dataset is not redistributed here and remains subject to its source terms.
+No input data or saved results are distributed. Runtime outputs stay in the
+ignored `outputs/` directory. Dataset terms belong to the upstream authors.
