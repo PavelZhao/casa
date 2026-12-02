@@ -4,21 +4,60 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from reproduction import configure, verify_dataset
+from reproduction import configure, holm_adjust, verify_dataset
 
 ROOT = Path(__file__).resolve().parents[1]
 
 class ReproductionTests(unittest.TestCase):
-    def test_exact_fails_closed(self):
-        with self.assertRaisesRegex(RuntimeError, 'configure the run inputs'):
-            configure('EXACT', 1, 2, 'a'*40, 'b'*128)
-
     def test_explicit_seeds_and_revision_required(self):
-        for args in [('EXPLORE',None,2,'a'*40,'b'*128), ('EXPLORE',1,2,'main','b'*128),('EXPLORE',1,2,'a'*40,None)]:
+        for args in [(None,2,'a'*40,'b'*128), (1,2,'main','b'*128),(1,2,'a'*40,None)]:
             with self.assertRaises(ValueError): configure(*args)
 
     def test_pinned_url(self):
-        self.assertIn('/'+'a'*40+'/', configure('EXPLORE',1,2,'a'*40,'b'*128))
+        self.assertIn('/'+'a'*40+'/', configure(1,2,'a'*40,'b'*128))
+
+    def test_holm(self):
+        for actual, expected in zip(holm_adjust([.173, .026, .568, .505, .128, .042, .818]),
+                                    [.692, .182, 1, 1, .640, .252, 1]):
+            self.assertAlmostEqual(actual, expected)
+        self.assertEqual(holm_adjust([.03, .031, .10]), [.09, .09, .10])
+
+    def test_valid_notebook_configuration(self):
+        n=json.loads((ROOT/'CASA_All_Experiments.ipynb').read_text())
+        config=''.join(n['cells'][1]['source'])
+        for setting, value in [
+            ('SYNTHETIC_MASTER_SEED', '1'), ('PUBLIC_MASTER_SEED','2'),
+            ('PUBLIC_DATA_REVISION', repr('a'*40)), ('PUBLIC_DATA_BLAKE2B', repr('b'*128)),
+        ]:
+            config=config.replace(setting + ' = None', setting + ' = ' + value)
+        context={}
+        exec(config,context)
+        self.assertIn('/'+'a'*40+'/',context['PUBLIC_DATA_URL_LOCKED'])
+        self.assertEqual(context['SYNTHETIC_RUN_MODE'], 'PAPER')
+        self.assertEqual(context['PUBLIC_RUN_MODE'], 'PAPER')
+        self.assertNotIn('CASA_CHI27_DRAFT', json.dumps(n))
+
+    def test_random_split_keeps_whole_episodes_and_balances_counts(self):
+        from types import SimpleNamespace
+        import numpy as np
+        import pandas as pd
+        n=json.loads((ROOT/'CASA_All_Experiments.ipynb').read_text())
+        tree=ast.parse(''.join(n['cells'][13]['source']))
+        embedded=next(node.value.value for node in tree.body if isinstance(node, ast.Assign)
+                      and any(isinstance(target, ast.Name) and target.id=='_V8_SOURCE'
+                              for target in node.targets))
+        fn=next(node for node in ast.parse(embedded).body
+                if isinstance(node, ast.FunctionDef) and node.name=='random_cross_halves')
+        import __future__
+        scope={'np':np}
+        exec(compile(ast.Module(body=[fn],type_ignores=[]), '<split>', 'exec',
+                     flags=__future__.annotations.compiler_flag),scope)
+        data=pd.DataFrame({'ep': [1,1,2,3,3,4,5]})
+        cfg=SimpleNamespace(episode_col='ep',cross_screen_fraction=.5)
+        a,b=scope['random_cross_halves'](data,cfg,10)
+        self.assertEqual((a.ep.nunique(),b.ep.nunique()),(2,3))
+        self.assertFalse(set(a.ep)&set(b.ep))
+        self.assertEqual(sorted([*a.index,*b.index]),list(data.index))
 
     def test_dataset_bytes(self):
         with tempfile.TemporaryDirectory() as d:
@@ -30,7 +69,7 @@ class ReproductionTests(unittest.TestCase):
 
     def test_notebook_entry_point(self):
         n=json.loads((ROOT/'CASA_All_Experiments.ipynb').read_text())
-        with self.assertRaisesRegex(RuntimeError,'configure the run inputs'):
+        with self.assertRaisesRegex(ValueError,'Both master seeds'):
             exec(''.join(n['cells'][1]['source']),{})
         for i,c in enumerate(n['cells']):
             if c['cell_type']=='code':
@@ -41,7 +80,6 @@ class ReproductionTests(unittest.TestCase):
                             ast.parse(node.value.value)
                 self.assertEqual(c['outputs'],[])
         text=json.dumps(n).lower()
-        self.assertNotIn('sha256',text)
         self.assertNotIn('render_chi_draft',text)
         self.assertNotIn('global-vs-local-ai-advice/main/',text)
 

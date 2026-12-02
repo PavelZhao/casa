@@ -4,14 +4,10 @@ import re
 from pathlib import Path
 
 
-def configure(mode, synthetic_seed, public_seed, revision, digest):
-    if mode == "EXACT":
-        raise RuntimeError("Select EXPLORE and configure the run inputs.")
-    if mode != "EXPLORE":
-        raise ValueError("Choose EXACT or EXPLORE explicitly")
+def configure(synthetic_seed, public_seed, revision, digest):
     for seed in (synthetic_seed, public_seed):
         if type(seed) is not int or not 0 <= seed < 2**64:
-            raise ValueError("Both exploration seeds must be explicit nonnegative integers below 2**64")
+            raise ValueError("Both master seeds must be explicit nonnegative integers below 2**64")
     if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("Pin the public dataset to a full upstream commit ID")
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{128}", digest):
@@ -25,3 +21,16 @@ def verify_dataset(path, expected):
     if actual != expected:
         raise ValueError("Public dataset content does not match the configured version")
     return actual
+
+
+def holm_adjust(p_values):
+    """Holm step-down adjustment, with results in the original order."""
+    values = [float(p) for p in p_values]
+    if any(not 0 <= p <= 1 for p in values):
+        raise ValueError("p-values must be finite and between zero and one")
+    adjusted = [0.0] * len(values)
+    cumulative_max = 0.0
+    for rank, index in enumerate(sorted(range(len(values)), key=values.__getitem__)):
+        cumulative_max = max(cumulative_max, min(1.0, (len(values) - rank) * values[index]))
+        adjusted[index] = cumulative_max
+    return adjusted
