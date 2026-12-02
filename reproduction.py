@@ -3,6 +3,9 @@ import hashlib
 import re
 from pathlib import Path
 
+PUBLIC_DATA_REVISION = '986daa7f90fa558876db78ba4303fd274e86dd26'
+PUBLIC_DATA_BLAKE2B = 'debce34129da0c6bb0eb7eb6c3b47fc11e71a7fa726210f9dd0222de621c2db50db495ba5ed642aaa4832a5f50a19f5e9fe984dbecdc824afc43e86e04045f41'
+
 
 def configure(synthetic_seed, public_seed, revision, digest):
     for seed in (synthetic_seed, public_seed):

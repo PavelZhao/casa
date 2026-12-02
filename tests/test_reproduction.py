@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from reproduction import configure, holm_adjust, verify_dataset
+from reproduction import configure, holm_adjust, verify_dataset, PUBLIC_DATA_REVISION
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -27,12 +27,11 @@ class ReproductionTests(unittest.TestCase):
         config=''.join(n['cells'][1]['source'])
         for setting, value in [
             ('SYNTHETIC_MASTER_SEED', '1'), ('PUBLIC_MASTER_SEED','2'),
-            ('PUBLIC_DATA_REVISION', repr('a'*40)), ('PUBLIC_DATA_BLAKE2B', repr('b'*128)),
         ]:
             config=config.replace(setting + ' = None', setting + ' = ' + value)
         context={}
         exec(config,context)
-        self.assertIn('/'+'a'*40+'/',context['PUBLIC_DATA_URL_LOCKED'])
+        self.assertIn('/'+PUBLIC_DATA_REVISION+'/', context['PUBLIC_DATA_URL_LOCKED'])
         self.assertEqual(context['SYNTHETIC_RUN_MODE'], 'PAPER')
         self.assertEqual(context['PUBLIC_RUN_MODE'], 'PAPER')
         self.assertNotIn('CASA_CHI27_DRAFT', json.dumps(n))
