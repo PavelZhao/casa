@@ -68,8 +68,10 @@ class ReproductionTests(unittest.TestCase):
 
     def test_notebook_entry_point(self):
         n=json.loads((ROOT/'CASA_All_Experiments.ipynb').read_text())
-        with self.assertRaisesRegex(ValueError,'Both master seeds'):
-            exec(''.join(n['cells'][1]['source']),{})
+        scope = {}
+        exec(''.join(n['cells'][1]['source']), scope)
+        self.assertEqual(scope['SYNTHETIC_MASTER_SEED'], 10)
+        self.assertEqual(scope['PUBLIC_MASTER_SEED'], 1024)
         for i,c in enumerate(n['cells']):
             if c['cell_type']=='code':
                 tree = ast.parse(''.join(c['source']), filename=f'cell {i}')
