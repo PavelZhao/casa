@@ -19,6 +19,13 @@ For synthetic cross-screen runs, freeze the candidate policies and test plans in
 | Table IV and strict retrospective audit | Part II: `tables/PUBLIC_{PAPER97,STATUS1_92}_RANDOMIZED_COMPARISONS.csv`, each cohort's `CASA_DIRECTION_SUMMARY` and `CASA_ENDPOINTS` exports |
 | Fig. 2 and Sec. VI-D, semi-synthetic validation | Part II: `figures/SEMISYNTHETIC_POWER_V4.png`, `tables/SEMISYNTHETIC_AUTHORIZATION_SUMMARY.csv`, `tables/SEMISYNTHETIC_EFFECT_SUMMARY.csv`, `tables/SEMISYNTHETIC_FORCED_AUDITOR_CHALLENGE_SUMMARY.csv` |
 
+Part II also exports `PUBLIC_*_SCREEN_ONLY_{DIRECTIONS,ENDPOINTS}.csv`.
+This separate diagnostic fits the burden scale, grouping cutoffs, and missing-value
+fills on each screening half and applies them unchanged to its audit half.
+Grouping cutoffs can differ by direction. The original manuscript-protocol files
+keep their existing names. The public-data summaries are retrospective under
+nominal assignment probabilities.
+
 Within each half, CASA ranks candidates using the screening data. If both frozen candidates pass, a separate prespecified screen-only tie-break selects the deployment direction.
 
 Run tests with `python -m unittest discover -s tests -v`.
