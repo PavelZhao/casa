@@ -17,8 +17,8 @@ For the public-data suite, place `ColourCombo_101_flagged.json` beside the noteb
 
 ## Experiments
 
-- **Controlled simulation (Part I).** Runs the main policy comparison, ablations, sample-size and coverage sweeps, endpoint challenges, and logging-propensity stress tests. Both candidates and their test plans are frozen before either held-out audit. Outputs include `main_exact_aggregate.csv`, `ablation_summary.csv`, `paired_power.csv`, the parameter-sweep CSVs, `endpoint_challenge_summary.csv`, and `propensity_claim_ladder.csv`.
-- **Public-data retrospective analysis (Part II).** Runs randomized-assignment comparisons and two-direction audits on the primary and sensitivity cohorts. The separate screening-only diagnostic fits the burden scale, group cutoffs, and missing-value fills on each screening half and applies them unchanged to its audit half. Group cutoffs can differ by direction. Outputs are in `tables/` under `PUBLIC_*`, including `PUBLIC_*_SCREEN_ONLY_DIRECTIONS.csv` and `PUBLIC_*_SCREEN_ONLY_ENDPOINTS.csv`.
-- **Semi-synthetic validation (Part II).** Varies sample size and injected effect, and runs forced endpoint challenges on generated participants. Outputs are in `tables/` under `SEMISYNTHETIC_*` and in `figures/SEMISYNTHETIC_POWER_V4.png`.
+- **Controlled simulation.** Run the policy comparison, component ablations, sample-size and coverage sweeps, endpoint tests, and logging-propensity stress tests.
+- **Public-data analysis.** Run randomized-assignment comparisons, two-direction audits, and the screening-only diagnostic. The diagnostic fits preprocessing on the screening split and applies it to the held-out split.
+- **Semi-synthetic validation.** Vary sample size and injected effect, and run endpoint tests on generated participants.
 
 Run the unit tests with `python -m unittest discover -s tests -v`.
