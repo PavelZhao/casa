@@ -1,0 +1,132 @@
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from types import SimpleNamespace
+
+from reproduction import accept_runs
+
+
+ROOT = Path(__file__).resolve().parents[1]
+NB = json.loads((ROOT / "CASA_All_Experiments.ipynb").read_text())
+FINAL = "".join(NB["cells"][-1]["source"])
+# Pull the exact input names from the notebook, without running experiments.
+names = {}
+exec(FINAL[FINAL.index("synthetic_required ="):FINAL.index("verified =")], names)
+REQUIRED = {suite: names[suite + "_required"] for suite in ("synthetic", "public")}
+
+
+class FinalAcceptanceTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.session = "current"
+        self.modes = ("SMOKE", "SMOKE")
+        self.seeds = (10, 1024)
+        self.runs = {}
+
+    def suite(self, name, mode, seed, *, session=None):
+        rid = "run_" + name
+        directory = self.root / f"CASA_{mode}_{rid}"
+        directory.mkdir()
+        stamp = dict(acceptance_session=session or self.session, suite=name, run_mode=mode,
+                     run_id=rid, master_seed=seed)
+
+        def put(file, obj):
+            path = directory / file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(obj))
+
+        for file in REQUIRED[name]:
+            put(file, {"dummy_artifact": file})
+        if name == "synthetic":
+            sentinel, prov, key = ".CASA_FINAL_SENTINEL.json", "STANDALONE_PROVENANCE.json", "file_hashes"
+            seeds = list(range(20 if mode == "PAPER" else 1))
+            episodes = 20000 if mode == "PAPER" else 1000
+            put("EXPERIMENT_PLAN.json", dict(run_mode=mode, master_seed=seed, main_seeds=seeds,
+                                            plan={"main_n": episodes}))
+            put("final_config.json", dict(seeds=seeds, n_episodes=episodes))
+            checks = {"freshness_check": "PASS"}
+        else:
+            sentinel, prov, key = "RUN_SENTINEL.json", "PROVENANCE.json", "output_hashes"
+            integrity = dict(run_id=rid, master_seed=seed, integrity_status="PASS")
+            for field, count in zip(
+                ("semi_main_jobs","effect_jobs","challenge_jobs","total_audit_jobs","synthetic_rows",
+                 "split_stability_jobs"), (700, 175, 75, 950, 1670000, 20) if mode == "PAPER" else (16, 14, 6, 36, 36000, 2)
+            ):
+                for suffix in ("_actual", "_expected"):
+                    integrity[field + suffix] = count
+            put("EXPERIMENT_INTEGRITY.json", integrity)
+            checks = {"experiment_integrity": integrity}
+        put(sentinel, stamp)
+        put(prov, {**stamp, **checks, key: {
+            p.relative_to(directory).as_posix(): hashlib.blake2b(p.read_bytes()).hexdigest()
+            for p in directory.rglob("*") if p.is_file() and p.name != prov}})
+        self.runs[name] = (directory, stamp)
+        return directory
+
+    def final(self):
+        scope = dict(OPEN_SOURCE_OUTPUT_ROOT=self.root, _CASA_SESSION=self.session,
+                     _CASA_COMPLETED=self.runs, accept_runs=accept_runs,
+                     SYNTHETIC_RUN_MODE=self.modes[0], PUBLIC_RUN_MODE=self.modes[1],
+                     SYNTHETIC_MASTER_SEED=self.seeds[0], PUBLIC_MASTER_SEED=self.seeds[1],
+                     display=lambda *_: None, pd=SimpleNamespace(
+                        DataFrame=SimpleNamespace(from_dict=lambda data, **_: data)))
+        exec(FINAL, scope)
+        return json.loads(scope["manifest_path"].read_text())
+
+    def test_both_smoke_complete_but_are_not_paper(self):
+        self.suite("synthetic", "SMOKE", 10)
+        self.suite("public", "SMOKE", 1024)
+        result = self.final()
+        self.assertFalse(result["paper_workload_eligible"])
+        self.assertEqual(result["suites"]["public"]["mode"], "SMOKE")
+
+    def test_full_paper_fixture_accepted(self):
+        self.modes = ("PAPER", "PAPER")
+        self.suite("synthetic", "PAPER", 10)
+        self.suite("public", "PAPER", 1024)
+        self.assertTrue(self.final()["paper_workload_eligible"])
+
+    def test_mixed_workload_not_paper(self):
+        self.modes = ("PAPER", "ITERATION")
+        self.suite("synthetic", "PAPER", 10)
+        self.suite("public", "ITERATION", 1024)
+        self.assertFalse(self.final()["paper_workload_eligible"])
+
+    def test_relabeling_smoke_via_final_cell_rejected(self):
+        self.suite("synthetic", "SMOKE", 10)
+        self.suite("public", "SMOKE", 1024)
+        self.modes = ("PAPER", "PAPER")
+        with self.assertRaisesRegex(RuntimeError, "stale run"):
+            self.final()
+        self.assertFalse(list(self.root.glob("CASA_ACCEPTANCE_*")))
+
+    def test_old_directory_after_new_run_all_rejected(self):
+        self.suite("synthetic", "SMOKE", 10, session="old")
+        self.suite("public", "SMOKE", 1024)
+        with self.assertRaisesRegex(RuntimeError, "stale run"):
+            self.final()
+
+    def test_legacy_and_missing_suite_rejected(self):
+        with self.assertRaisesRegex(RuntimeError, "Run both suites"):
+            self.final()
+        p = self.suite("synthetic", "SMOKE", 10)
+        self.suite("public", "SMOKE", 1024)
+        legacy = p / ".CASA_FINAL_SENTINEL.json"
+        legacy.write_text(json.dumps({"run_id": "run_synthetic"}))
+        with self.assertRaisesRegex(RuntimeError, "stale run"):
+            self.final()
+
+    def test_mutated_csv_and_changed_master_seed_rejected(self):
+        p = self.suite("synthetic", "SMOKE", 10)
+        self.suite("public", "SMOKE", 1024)
+        self.seeds = (99, 1024)
+        with self.assertRaisesRegex(RuntimeError, "stale run"):
+            self.final()
+        self.seeds = (10, 1024)
+        (p / "main_exact_aggregate.csv").write_text("from another run")
+        with self.assertRaisesRegex(RuntimeError, "output does not match"):
+            self.final()

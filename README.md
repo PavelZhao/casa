@@ -13,7 +13,7 @@ python -m jupyterlab CASA_All_Experiments.ipynb
 
 The first code cell sets the run modes and seeds. Both suites default to `PAPER` mode, with seed `10` for controlled simulation and `1024` for the public-data suite. Use `SMOKE` for a smaller run or `ITERATION` for an intermediate workload.
 
-For the public-data suite, place `ColourCombo_101_flagged.json` beside the notebook, in `data/` or `public_data/`, or set `PUBLIC_DATA_LOCAL_PATH_OVERRIDE`. To retrieve the pinned upstream file instead, set `OPEN_SOURCE_AUTO_DOWNLOAD_PUBLIC_DATA = True`. Restart the kernel and run all cells in order. The notebook writes a separate output directory for each suite under `outputs/` by default.
+For the public-data suite, place `ColourCombo_101_flagged.json` beside the notebook, in `data/` or `public_data/`, or set `PUBLIC_DATA_LOCAL_PATH_OVERRIDE`. To retrieve the pinned upstream file instead, set `OPEN_SOURCE_AUTO_DOWNLOAD_PUBLIC_DATA = True`. Restart the kernel and run all cells in order. The notebook writes a separate output directory for each suite under `outputs/` by default. The final cell prints a new combined manifest for that run. Only a manifest with `paper_workload_eligible: true` has two completed `PAPER` workloads; `SMOKE` and `ITERATION` are for checks and development.
 
 ## Experiments
 
