@@ -2,3 +2,20 @@ outputs/
 __pycache__/
 .ipynb_checkpoints/
 *.pyc
+
+# Local experiment inputs and outputs, not release files.
+results/
+logs/
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.msgpack
+*.pkl
+*.hdf5
+*.h5
+*.npz
+*.npy
+*.parquet
+ColourCombo_101_flagged.json

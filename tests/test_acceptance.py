@@ -13,7 +13,7 @@ NB = json.loads((ROOT / "CASA_All_Experiments.ipynb").read_text())
 FINAL = "".join(NB["cells"][-1]["source"])
 # Pull the exact input names from the notebook, without running experiments.
 names = {}
-exec(FINAL[FINAL.index("synthetic_required ="):FINAL.index("verified =")], names)
+exec(FINAL[FINAL.index("synthetic_required ="):FINAL.index("if RUN_LOCAL_ACCEPTANCE:")], names)
 REQUIRED = {suite: names[suite + "_required"] for suite in ("synthetic", "public")}
 
 
@@ -68,7 +68,7 @@ class FinalAcceptanceTest(unittest.TestCase):
         return directory
 
     def final(self):
-        scope = dict(OPEN_SOURCE_OUTPUT_ROOT=self.root, _CASA_SESSION=self.session,
+        scope = dict(RUN_LOCAL_ACCEPTANCE=True, OPEN_SOURCE_OUTPUT_ROOT=self.root, _CASA_SESSION=self.session,
                      _CASA_COMPLETED=self.runs, accept_runs=accept_runs,
                      SYNTHETIC_RUN_MODE=self.modes[0], PUBLIC_RUN_MODE=self.modes[1],
                      SYNTHETIC_MASTER_SEED=self.seeds[0], PUBLIC_MASTER_SEED=self.seeds[1],
@@ -76,6 +76,11 @@ class FinalAcceptanceTest(unittest.TestCase):
                         DataFrame=SimpleNamespace(from_dict=lambda data, **_: data)))
         exec(FINAL, scope)
         return json.loads(scope["manifest_path"].read_text())
+
+    def test_default_final_cell_skips_acceptance(self):
+        scope = {"RUN_LOCAL_ACCEPTANCE": False}
+        exec(FINAL, scope)
+        self.assertNotIn("manifest_path", scope)
 
     def test_both_smoke_complete_but_are_not_paper(self):
         self.suite("synthetic", "SMOKE", 10)
