@@ -1,3 +1,4 @@
+import csv
 import hashlib
 import json
 from pathlib import Path
@@ -43,11 +44,21 @@ class FinalAcceptanceTest(unittest.TestCase):
             put(file, {"dummy_artifact": file})
         if name == "synthetic":
             sentinel, prov, key = ".CASA_FINAL_SENTINEL.json", "STANDALONE_PROVENANCE.json", "file_hashes"
-            seeds = list(range(20 if mode == "PAPER" else 1))
+            seeds = list(range({"SMOKE": 1, "ITERATION": 8, "PAPER": 20}[mode]))
             episodes = 20000 if mode == "PAPER" else 1000
             put("EXPERIMENT_PLAN.json", dict(run_mode=mode, master_seed=seed, main_seeds=seeds,
                                             plan={"main_n": episodes}))
             put("final_config.json", dict(seeds=seeds, n_episodes=episodes))
+            (directory / "main").mkdir()
+            with (directory / "main/selection.csv").open("w", newline="") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["seed"])
+                writer.writerows((seed,) for seed in seeds)
+            with (directory / "main/exact.csv").open("w", newline="") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(["seed", "policy"])
+                writer.writerows((seed, policy) for seed in seeds
+                                 for policy in ("Behavior", "CASA-V8-Deployed"))
             checks = {"freshness_check": "PASS"}
         else:
             sentinel, prov, key = "RUN_SENTINEL.json", "PROVENANCE.json", "output_hashes"
@@ -135,3 +146,112 @@ class FinalAcceptanceTest(unittest.TestCase):
         (p / "main_exact_aggregate.csv").write_text("from another run")
         with self.assertRaisesRegex(RuntimeError, "output does not match"):
             self.final()
+
+    def refresh_fixture_hashes(self, directory, *names):
+        path = directory / "STANDALONE_PROVENANCE.json"
+        prov = json.loads(path.read_text())
+        for name in names:
+            prov["file_hashes"][name] = hashlib.blake2b((directory / name).read_bytes()).hexdigest()
+        path.write_text(json.dumps(prov))
+
+    def paper_fixture(self):
+        self.modes = ("PAPER", "PAPER")
+        p = self.suite("synthetic", "PAPER", 10)
+        self.suite("public", "PAPER", 1024)
+        return p
+
+    def replace_seeds(self, directory, seeds):
+        for name, key in (("EXPERIMENT_PLAN.json", "main_seeds"), ("final_config.json", "seeds")):
+            p = directory / name
+            data = json.loads(p.read_text())
+            data[key] = seeds
+            p.write_text(json.dumps(data))
+        self.refresh_fixture_hashes(directory, "EXPERIMENT_PLAN.json", "final_config.json")
+
+    def test_twenty_identical_seeds_rejected(self):
+        p = self.paper_fixture()
+        self.replace_seeds(p, [123] * 20)
+        with self.assertRaisesRegex(RuntimeError, "Duplicate CASA repetition seeds"):
+            self.final()
+
+    def test_distinct_count_but_invalid_seed_ids_rejected(self):
+        p = self.paper_fixture()
+        for bad in (True, 1.0, "123", -1, 2**32):
+            with self.subTest(seed=bad):
+                self.replace_seeds(p, list(range(19)) + [bad])
+                with self.assertRaisesRegex(RuntimeError, "32-bit integer IDs"):
+                    self.final()
+
+    def test_valid_plan_but_duplicate_actual_selection_rejected(self):
+        p = self.paper_fixture()
+        file = p / "main/selection.csv"
+        file.write_text("seed\n" + "0\n" * 20)
+        self.refresh_fixture_hashes(p, "main/selection.csv")
+        with self.assertRaisesRegex(RuntimeError, "each planned seed exactly once"):
+            self.final()
+
+    def test_valid_plan_but_missing_required_policy_rejected(self):
+        p = self.paper_fixture()
+        file = p / "main/exact.csv"
+        txt = file.read_text().replace("19,CASA-V8-Deployed\n", "")
+        file.write_text(txt)
+        self.refresh_fixture_hashes(p, "main/exact.csv")
+        with self.assertRaisesRegex(RuntimeError, "omit a required policy or seed"):
+            self.final()
+
+    def test_valid_plan_but_duplicate_exact_seed_policy_rejected(self):
+        p = self.paper_fixture()
+        file = p / "main/exact.csv"
+        with file.open("a") as handle:
+            handle.write("0,Behavior\n")
+        self.refresh_fixture_hashes(p, "main/exact.csv")
+        with self.assertRaisesRegex(RuntimeError, "Duplicate seed-policy"):
+            self.final()
+
+    def test_optional_policy_rows_and_paired_seeds_are_valid(self):
+        p = self.paper_fixture()
+        file = p / "main/exact.csv"
+        with file.open("a") as handle:
+            handle.write("0,V8-Proposed-Before-Fallback\n0,Naive-FQE-Utility-Only\n")
+        self.refresh_fixture_hashes(p, "main/exact.csv")
+        self.assertTrue(self.final()["paper_workload_eligible"])
+
+    def test_original_paper_schedule_and_duplicate_generator(self):
+        import ast
+        import numpy as np
+        from unittest.mock import Mock
+        from typing import Tuple
+        from reproduction import validate_seed_batch
+        wrapper = ast.parse("".join(NB["cells"][14]["source"]))
+        func = next(n for n in wrapper.body if isinstance(n, ast.FunctionDef)
+                    and n.name == "_seed_schedule")
+        context = dict(np=np, Tuple=Tuple, validate_seed_batch=validate_seed_batch)
+        exec(compile(ast.Module(body=[func], type_ignores=[]), "<schedule>", "exec"), context)
+        # Main + ablation + power + matrix + challenge + propensity + reserve.
+        n = 20 + 10 + 10 + 10 + 20 + 10 + 20
+        original = tuple(int(x) for x in np.random.default_rng(10).integers(
+            1, 2**32 - 1, size=n, dtype=np.uint64))
+        self.assertEqual(context["_seed_schedule"](10, n), original)
+        self.assertEqual(len(set(original)), n)
+        context["np"] = SimpleNamespace(uint64=np.uint64,
+                                        random=SimpleNamespace(default_rng=lambda _: Mock(
+                                            integers=lambda *a, **k: [7] * n)))
+        with self.assertRaisesRegex(ValueError, "Duplicate CASA repetition seeds"):
+            context["_seed_schedule"](10, n)
+
+    def test_batch_rejects_duplicates_before_starting_any_run(self):
+        import ast
+        import __future__
+        from unittest.mock import Mock
+        from reproduction import validate_seed_batch
+        wrapper = ast.parse("".join(NB["cells"][14]["source"]))
+        func = next(n for n in wrapper.body if isinstance(n, ast.FunctionDef)
+                    and n.name == "run_seed_batch")
+        context = dict(validate_seed_batch=validate_seed_batch, Path=Path, v8=Mock())
+        exec(compile(ast.Module(body=[func], type_ignores=[]), "<batch>", "exec",
+                     flags=__future__.annotations.compiler_flag), context)
+        cfg = SimpleNamespace(seeds=(7, 7), validate=lambda: None)
+        with self.assertRaisesRegex(ValueError, "Duplicate CASA repetition seeds"):
+            context["run_seed_batch"]("main", cfg, self.root, full_detail=True)
+        context["v8"].run_one_seed_v8.assert_not_called()
+        self.assertFalse((self.root / "main").exists())
