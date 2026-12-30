@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from types import SimpleNamespace
 
-from reproduction import accept_runs
+from reproduction import (accept_runs, MAIN_POLICIES, PUBLIC_RUN_FILES,
+                          public_job_keys, public_workload, SEMI_SCENARIOS, EFFECT_N)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,14 +59,25 @@ class FinalAcceptanceTest(unittest.TestCase):
                 writer = csv.writer(handle)
                 writer.writerow(["seed", "policy"])
                 writer.writerows((seed, policy) for seed in seeds
-                                 for policy in ("Behavior", "CASA-V8-Deployed"))
+                                 for policy in (MAIN_POLICIES if mode == "PAPER" else MAIN_POLICIES[:2]))
             checks = {"freshness_check": "PASS"}
         else:
             sentinel, prov, key = "RUN_SENTINEL.json", "PROVENANCE.json", "output_hashes"
             integrity = dict(run_id=rid, master_seed=seed, integrity_status="PASS")
+            counts = {}
+            for stage, (filename, columns) in PUBLIC_RUN_FILES.items():
+                keys = list(public_job_keys(mode, stage))
+                counts[stage] = len(keys)
+                with (directory / "tables" / filename).open("w", newline="") as handle:
+                    writer = csv.writer(handle)
+                    writer.writerow([*columns, "seed"])
+                    writer.writerows((*key, seed) for seed, key in enumerate(keys))
+            sizes, reps, _ = public_workload(mode)
+            generated = sum(sizes) * len(SEMI_SCENARIOS) * reps + EFFECT_N * (counts["challenge"] + counts["effect"])
             for field, count in zip(
                 ("semi_main_jobs","effect_jobs","challenge_jobs","total_audit_jobs","synthetic_rows",
-                 "split_stability_jobs"), (700, 175, 75, 950, 1670000, 20) if mode == "PAPER" else (16, 14, 6, 36, 36000, 2)
+                 "split_stability_jobs"), (counts["main"], counts["effect"], counts["challenge"],
+                                          sum(counts.values()) - counts["split"], generated, counts["split"])
             ):
                 for suffix in ("_actual", "_expected"):
                     integrity[field + suffix] = count
@@ -208,13 +220,50 @@ class FinalAcceptanceTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Duplicate seed-policy"):
             self.final()
 
-    def test_optional_policy_rows_and_paired_seeds_are_valid(self):
-        p = self.paper_fixture()
+    def test_optional_policy_rows_and_paired_seeds_are_valid_in_smoke(self):
+        p = self.suite("synthetic", "SMOKE", 10)
+        self.suite("public", "SMOKE", 1024)
         file = p / "main/exact.csv"
         with file.open("a") as handle:
             handle.write("0,V8-Proposed-Before-Fallback\n0,Naive-FQE-Utility-Only\n")
         self.refresh_fixture_hashes(p, "main/exact.csv")
-        self.assertTrue(self.final()["paper_workload_eligible"])
+        self.assertFalse(self.final()["paper_workload_eligible"])
+
+    def test_both_proposal_and_naive_are_required_for_every_paper_seed(self):
+        p = self.paper_fixture()
+        file = p / "main/exact.csv"
+        original = file.read_text()
+        for policy in MAIN_POLICIES[2:]:
+            with self.subTest(policy=policy):
+                file.write_text(original.replace(f"19,{policy}\n", ""))
+                self.refresh_fixture_hashes(p, "main/exact.csv")
+                with self.assertRaisesRegex(RuntimeError, "omit a required policy or seed"):
+                    self.final()
+
+    def test_public_job_rows_not_just_matching_totals(self):
+        self.suite("synthetic", "SMOKE", 10)
+        directory = self.suite("public", "SMOKE", 1024)
+        provpath = directory / "PROVENANCE.json"
+        prov = json.loads(provpath.read_text())
+        for stage, (name, _) in PUBLIC_RUN_FILES.items():
+            path = directory / "tables" / name
+            original = path.read_text()
+            data = list(csv.reader(original.splitlines()))
+            for reason, row in (
+                ("duplicate or unplanned job", [*data[1][:-1], data[2][-1]]),
+                ("duplicate repetition seed", [*data[2][:-1], data[1][-1]]),
+            ):
+                with self.subTest(stage=stage, reason=reason):
+                    with path.open("w", newline="") as handle:
+                        csv.writer(handle).writerows([*data[:2], row, *data[3:]])
+                    prov["output_hashes"]["tables/" + name] = hashlib.blake2b(path.read_bytes()).hexdigest()
+                    provpath.write_text(json.dumps(prov))
+                    with self.assertRaisesRegex(RuntimeError, reason):
+                        self.final()
+            path.write_text(original)
+            prov["output_hashes"]["tables/" + name] = hashlib.blake2b(path.read_bytes()).hexdigest()
+            provpath.write_text(json.dumps(prov))
+        self.assertFalse(self.final()["paper_workload_eligible"])
 
     def test_original_paper_schedule_and_duplicate_generator(self):
         import ast
