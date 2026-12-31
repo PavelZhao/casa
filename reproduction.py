@@ -1,5 +1,6 @@
 """Input guards for CASA notebook runs. Never infer historical run settings."""
 import hashlib
+from itertools import product
 import re
 from pathlib import Path
 
@@ -51,11 +52,15 @@ def validate_seed_batch(seeds, expected_count=None):
     return tuple(seeds)
 
 
-def validate_main_seed_results(seeds, selection, exact):
+MAIN_POLICIES = ("Behavior", "CASA-V8-Deployed",
+                 "V8-Proposed-Before-Fallback", "Naive-FQE-Utility-Only")
+
+
+def validate_main_seed_results(seeds, selection, exact, *, require_all_policies=False):
     """Check one selection and one required policy row per planned seed.
 
     Exact results are paired by seed: distinct policies may legitimately share
-    a seed, while optional proposal/naive rows may be absent.
+    a seed. Proposal/naive rows may be absent only for non-PAPER workloads.
     """
     expected = set(validate_seed_batch(seeds))
 
@@ -72,16 +77,68 @@ def validate_main_seed_results(seeds, selection, exact):
     keys = set()
     for row in exact:
         key = (seed_id(row.get("seed")), row.get("policy"))
-        if key[1] not in {"Behavior", "CASA-V8-Deployed",
-                          "V8-Proposed-Before-Fallback", "Naive-FQE-Utility-Only"}:
+        if key[1] not in MAIN_POLICIES:
             raise ValueError("Unknown policy in CASA main exact results")
         if key in keys:
             raise ValueError("Duplicate seed-policy row in CASA main exact results")
         keys.add(key)
-    required = {(seed, policy) for seed in expected
-                for policy in ("Behavior", "CASA-V8-Deployed")}
+    required = set(product(expected, MAIN_POLICIES if require_all_policies else MAIN_POLICIES[:2]))
     if not required.issubset(keys):
         raise ValueError("CASA main exact results omit a required policy or seed")
+
+
+SEMI_SCENARIOS = ("beneficial", "zero_effect", "overreliance_trap", "burden_trap")
+EFFECT_GRID = (0.00, 0.01, 0.02, 0.04, 0.06, 0.08, 0.10)
+EFFECT_N = 1600
+PUBLIC_CHALLENGES = ("protected_group_harm", "overreliance_only", "burden_only")
+
+
+def public_workload(mode):
+    # (sample-size grid, semi-synthetic repetitions, split-stability repetitions)
+    return {
+        "SMOKE": ((100, 400), 2, 2),
+        "ITERATION": ((100, 200, 400, 800, 1600, 3200), 10, 5),
+        "PAPER": ((100, 200, 400, 800, 1600, 3200, 6400), 25, 20),
+    }[mode]
+
+
+PUBLIC_RUN_FILES = {
+    "main": ("SEMISYNTHETIC_AUTHORIZATION_RUNS.csv", ("n", "scenario", "rep")),
+    "effect": ("SEMISYNTHETIC_EFFECT_RUNS.csv", ("n", "effect", "rep")),
+    "challenge": ("SEMISYNTHETIC_FORCED_AUDITOR_CHALLENGES.csv", ("challenge", "rep")),
+    "split": ("PUBLIC_CASA_SPLIT_STABILITY_NON_AUTHORITATIVE.csv", ("cohort", "rep")),
+}
+
+
+def public_job_keys(mode, stage):
+    sizes, repetitions, splits = public_workload(mode)
+    return {
+        "main": lambda: product(sizes, SEMI_SCENARIOS, range(repetitions)),
+        "effect": lambda: product((EFFECT_N,), EFFECT_GRID, range(repetitions)),
+        "challenge": lambda: product(PUBLIC_CHALLENGES, range(repetitions)),
+        "split": lambda: product(("PAPER97",), range(splits)),
+    }[stage]()
+
+
+def validate_public_job_rows(mode, stage, rows):
+    expected = {tuple(map(str, key)) for key in public_job_keys(mode, stage)}
+    _, cols = PUBLIC_RUN_FILES[stage]
+    keys, seeds = set(), set()
+    for row in rows:
+        key = tuple(str(row.get(col)) for col in cols)
+        if key not in expected or key in keys:
+            raise ValueError(f"Public {stage}: duplicate or unplanned job {key}")
+        seed = str(row.get("seed"))
+        # Challenge generation adds up to 202 to the generated 32-bit seed.
+        if not re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", seed) or int(seed) >= 2**32 + 202:
+            raise ValueError(f"Public {stage}: invalid repetition seed")
+        if seed in seeds:
+            raise ValueError(f"Public {stage}: duplicate repetition seed")
+        keys.add(key)
+        seeds.add(seed)
+    if keys != expected:
+        raise ValueError(f"Public {stage}: missing planned jobs")
+    return len(keys)
 
 
 def _read_seed_rows(path, columns):
@@ -131,7 +188,8 @@ def accept_runs(session, expected, runs, required):
             ):
                 raise RuntimeError(f"{suite}: stale run, mode or seed; restart and run all cells")
         hashes = prov.get(hashes_key)
-        extra = ("main/selection.csv", "main/exact.csv") if suite == "synthetic" else ()
+        extra = (("main/selection.csv", "main/exact.csv") if suite == "synthetic"
+                 else tuple("tables/" + name for name, _ in PUBLIC_RUN_FILES.values()))
         for name in (*required[suite], *extra, sentinel):
             if name == provenance:
                 continue
@@ -151,6 +209,7 @@ def accept_runs(session, expected, runs, required):
                 validate_main_seed_results(
                     planned, _read_seed_rows(directory / "main/selection.csv", ("seed",)),
                     _read_seed_rows(directory / "main/exact.csv", ("seed", "policy")),
+                    require_all_policies=(mode == "PAPER"),
                 )
             except (OSError, TypeError, ValueError) as exc:
                 raise RuntimeError(f"Synthetic seed validation failed: {exc}") from exc
@@ -172,9 +231,20 @@ def accept_runs(session, expected, runs, required):
                 actual, planned = (integrity.get(name + suffix) for suffix in ("_actual", "_expected"))
                 if type(actual) is not int or type(planned) is not int or not 0 < actual == planned:
                     raise RuntimeError(f"Public workload incomplete: {name}")
-            if mode == "PAPER" and [integrity[name + "_actual"] for name in counts] != [
-                700, 175, 75, 950, 1670000, 20
-            ]:
-                raise RuntimeError("Public execution does not have the PAPER workload")
+            try:
+                actual_counts = {}
+                for stage, (name, columns) in PUBLIC_RUN_FILES.items():
+                    rows = _read_seed_rows(directory / "tables" / name, (*columns, "seed"))
+                    actual_counts[stage] = validate_public_job_rows(mode, stage, rows)
+                sizes, reps, _ = public_workload(mode)
+                generated = (sum(sizes) * len(SEMI_SCENARIOS) * reps
+                             + EFFECT_N * (actual_counts["effect"] + actual_counts["challenge"]))
+                observed = [actual_counts["main"], actual_counts["effect"],
+                            actual_counts["challenge"], sum(actual_counts.values()) - actual_counts["split"],
+                            generated, actual_counts["split"]]
+                if [integrity[name + "_actual"] for name in counts] != observed:
+                    raise ValueError("Public integrity counts disagree with the scheduled job records")
+            except (OSError, ValueError) as exc:
+                raise RuntimeError(f"Public workload validation failed: {exc}") from exc
         result[suite] = dict(mode=mode, master_seed=seed, run_id=run_id, output=str(directory))
     return result
